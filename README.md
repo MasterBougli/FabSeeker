@@ -1,0 +1,67 @@
+# FabSeeker
+
+Un plugin Claude Code qui cherche dans **ta** bibliothèque Fab et installe les assets dans ton projet Unreal Engine 5.8.
+
+Tu demandes « il me faut un village médiéval pour ce niveau » ; Claude cherche dans tout ce que tu possèdes, compare les meilleurs candidats, puis télécharge celui que tu choisis dans le projet ouvert.
+
+## Comment ça marche
+
+- **Index local** : la liste de toute ta bibliothèque est gardée dans `~/.fabseeker/index.json`. La recherche fonctionne sans ouvrir Unreal.
+- **Outils officiels d'Epic** : la lecture de la bibliothèque et l'installation passent par les outils Fab fournis avec Unreal 5.8, dans l'éditeur ouvert. C'est l'éditeur qui garde ta connexion ; FabSeeker ne voit ni mot de passe ni jeton.
+- **Pages Fab** : quand il manque des infos sur un asset, Claude lit sa page publique dans son navigateur et les garde dans l'index. Seulement pour les candidats qu'il compare : Fab bloque l'aspiration en masse.
+- **Tes dossiers** : les packs déjà sur ton disque peuvent être ajoutés à la recherche.
+
+## Installation
+
+Il faut Unreal Engine 5.8, Python 3.9 ou plus, et Windows (ailleurs, l'installation demande `--any-project`, car le projet ouvert ne peut pas être vérifié).
+
+```
+claude plugin marketplace add MasterBougli/FabSeeker
+claude plugin install fabseeker@fabseeker
+```
+
+Le dépôt est privé : il faut y être invité sur GitHub, et que Git soit connecté à ce compte sur le PC (`gh auth login`, par exemple).
+
+Pour recevoir une nouvelle version :
+
+```
+claude plugin marketplace update fabseeker
+claude plugin update fabseeker@fabseeker
+```
+
+## Première utilisation
+
+Demande simplement à Claude, ou lance toi-même `python fabseeker/scripts/fab.py <commande>` :
+
+1. `setup --project <projet>` montre ce qu'il faut activer dans le projet ; `--apply` l'écrit (avec une copie `.fabseeker.bak` des fichiers modifiés).
+2. Ouvre le projet dans Unreal, puis `signin` pour te connecter à Fab. Une seule fois par machine.
+3. `sync` lit toute la bibliothèque.
+4. `sync --details 200` ajoute descriptions et tags, 200 assets à la fois. La recherche devient bien meilleure, car beaucoup de titres ne disent pas ce que contient le pack.
+5. `folders add <dossier>` ajoute un dossier de packs.
+
+`status` dit où tu en es.
+
+## En équipe : FabTeam
+
+Un dossier `FabTeam/`, rangé dans le dépôt Git du projet, dit qui possède quoi et ce que le projet utilise. Chaque membre installe FabSeeker, puis demande à Claude ou lance `python fabseeker/scripts/team.py <commande> --project <projet>` :
+
+- `share --name Kevin` écrit la liste de ce que tu possèdes. Les autres voient donc tes achats : c'est à chacun de choisir. À refaire après un `sync`.
+- `use <id> --folder Content/Village --why "rue principale"` écrit la fiche d'un asset utilisé.
+- `check` dit ce qui manque : fichiers absents chez toi, assets oubliés dans Git, licences à vérifier.
+- `unuse <id>` et `unshare` retirent une fiche ou ta liste.
+
+Rien n'est envoyé tout seul : c'est toi qui fais le commit et le push.
+
+**Licence Fab** (section 5 de l'[EULA](https://www.fab.com/eula)) : le propriétaire d'un pack peut le partager avec ceux qui travaillent sur le projet, dans un dépôt **privé**. Les plugins de code sont limités au nombre d'utilisateurs payés. Les anciens assets du Marketplace peuvent avoir une autre licence : `check` les marque « à vérifier ».
+
+## Limites
+
+- L'éditeur doit être ouvert, sur le bon projet, pour installer. FabSeeker refuse si c'est un autre projet.
+- Les projets complets (« complete project ») ne s'ajoutent pas à un projet existant : c'est une limite d'Epic.
+- Les outils Fab d'Unreal sont expérimentaux et peuvent changer avec une mise à jour.
+
+## Tests
+
+```
+python -m unittest discover tests
+```

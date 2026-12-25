@@ -1,0 +1,14 @@
+{
+  "name": "fabseeker",
+  "owner": {
+    "name": "FabSeeker"
+  },
+  "plugins": [
+    {
+      "name": "fabseeker",
+      "source": "./fabseeker",
+      "description": "Finds and installs assets from your own Fab library for Unreal Engine 5.8 projects."
+    }
+  ],
+  "description": "FabSeeker: use your own Fab library from Claude Code."
+}

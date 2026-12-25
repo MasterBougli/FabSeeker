@@ -1,0 +1,8 @@
+{
+  "name": "fabseeker",
+  "version": "0.1.0",
+  "description": "Finds and installs assets from your own Fab library for Unreal Engine 5.8 projects.",
+  "author": {
+    "name": "FabSeeker"
+  }
+}
