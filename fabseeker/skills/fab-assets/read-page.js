@@ -15,6 +15,10 @@ await (async () => {
   }
   const text = new DOMParser().parseFromString(
     listing.description.replace(/<(br|\/p|\/li|\/h\d)[^>]*>/g, " $&"), "text/html").body.textContent;
+  // 640 px copies; for 18+ content the 144 px one, which Fab keeps blurred.
+  const width = listing.isMature ? 144 : 640;
+  const images = [...listing.thumbnails, ...listing.medias.filter((m) => m.type === "image")]
+    .map((m) => m.images.find((i) => i.width === width)?.url).filter(Boolean).slice(0, 4);
   return JSON.stringify({
     listingId: id, title: listing.title, seller: listing.user.sellerName, listingType: listing.listingType,
     category: listing.category?.path, tags: listing.tags.map((t) => t.name),
@@ -24,5 +28,6 @@ await (async () => {
     engineVersions: [...new Set(versions)].map((v) => "UE_" + v),
     licenseSlugs: listing.licenses.map((l) => l.slug),
     publishedAt: listing.publishedAt, fabUrl: location.origin + location.pathname,
+    images, isMature: listing.isMature,
   });
 })()

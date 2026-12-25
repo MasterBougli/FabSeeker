@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 SCRIPTS = Path(__file__).parent.parent / "fabseeker/scripts"
-PERSONAL = [{"name": "Personal", "licenseId": "p"}]
+PERSONAL = ["personal"]   # the library names licences by their slug
 VILLAGE = {"listingId": "11111111-village", "title": "Medieval Village", "listingType": "3d-model",
            "distributionMethod": "asset_pack", "tags": ["Medieval"], "licenses": PERSONAL, "description": "Long text"}
 FLOW = {"listingId": "22222222-flow", "title": "Code Flow", "listingType": "tool-and-plugin",
@@ -27,7 +27,7 @@ class Person:
         self.test, self.home, self.root = test, base / f"{name}-home", base / f"{name}-project"
         self.home.mkdir()
         (self.home / "index.json").write_text(json.dumps(
-            {"items": {item["listingId"]: item for item in items}, "folders": [], "syncedAt": None, "source": None}), "utf-8")
+            {"items": {item["listingId"]: item for item in items}, "syncedAt": None, "source": None}), "utf-8")
         self.root.mkdir(exist_ok=True)
         (self.root / "Game.uproject").write_text("{}", "utf-8")
 
@@ -143,7 +143,7 @@ class AssetCards(TeamTest):
         self.assertFalse((kevin.root / "FabTeam").exists())
 
     def test_licences_are_clear_only_when_known_to_be(self):
-        reference = {**FOREST, "licenses": [{"name": "Personal - Reference Only"}]}
+        reference = {**FOREST, "licenses": ["uefn-reference-only"]}
         offered = {**VILLAGE, "licenses": None, "licenseSlugs": ["personal"]}
         kevin = self.person("kevin", OLD, reference, offered)
         kevin.add_files("Content/X")

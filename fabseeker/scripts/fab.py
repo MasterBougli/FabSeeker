@@ -5,7 +5,10 @@ Fab is reached only through Unreal Engine 5.8's own Fab tools, served by the run
 127.0.0.1. The editor holds the Fab sign-in; this script never sees a password, cookie or token.
 """
 import argparse
+import base64
 import datetime
+import hashlib
+import html
 import json
 import math
 import os
@@ -13,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 import urllib.error
@@ -21,16 +25,34 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("FABSEEKER_HOME") or Path.home() / ".fabseeker")
 INDEX = HOME / "index.json"
+LAUNCHER = Path(os.environ.get("LOCALAPPDATA", "")) / "com.epicgames.eglv2"
 DEFAULT_URL = "http://127.0.0.1:8000/mcp"
 SERVER_NAME = "unreal-mcp"
 TEAM = "FabTeam"
 TOOLSET = "FabToolset.FabToolset"
 STOPWORDS = set("a an and by for from in of on or the to with".split())
-ARCHIVES = {".zip", ".rar", ".7z", ".unitypackage"}
+LOW_SPACE_GB = float(os.environ.get("FABSEEKER_LOW_SPACE_GB", 20))
+QUIET_SECONDS = float(os.environ.get("FABSEEKER_QUIET", 30))   # no file written for this long: the import is over
 PAUSE = float(os.environ.get("FABSEEKER_PAUSE", 0.3))   # seconds between requests, to go easy on Fab
 DETAILS = ("title", "seller", "listingType", "category", "tags", "description", "rating", "ratingCount",
-           "assetFormats", "engineVersions", "licenseSlugs", "publishedAt", "fabUrl")
+           "assetFormats", "engineVersions", "licenseSlugs", "publishedAt", "fabUrl", "images", "isMature")
 AUTOSTART_SECTION = "[/Script/ModelContextProtocolEngine.ModelContextProtocolSettings]"
+
+
+IMAGE_SERVER = os.environ.get("FABSEEKER_IMAGE_SERVER", "https://media.fab.com/")
+IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+MAX_IMAGE = 5 * 1024 * 1024
+SHEET = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>FabSeeker</title><style>
+:root { color-scheme: light dark }
+body { font: 15px/1.4 system-ui, sans-serif; margin: 24px; display: grid; gap: 24px;
+       grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)) }
+img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; display: block; margin-bottom: 6px }
+h2 { font-size: 17px; margin: 8px 0 2px } p { margin: 0; opacity: .7 } a { color: inherit }
+</style></head><body>
+CARDS
+</body></html>
+"""
 
 
 class FabError(Exception):
@@ -137,9 +159,11 @@ def editor_project(url):
 
 def load_index():
     try:
-        return json.loads(INDEX.read_text("utf-8"))
+        index = json.loads(INDEX.read_text("utf-8"))
+        index.pop("folders", None)   # version 0.1 also searched folders that are not from Fab
+        return index
     except FileNotFoundError:
-        return {"items": {}, "folders": [], "syncedAt": None, "source": None}
+        return {"items": {}, "syncedAt": None, "source": None}
 
 
 def save_index(index):
@@ -179,7 +203,7 @@ def sync_from_editor(index, editor):
 
 def sync_from_launcher(index):
     """Titles and ids the Epic Games Launcher keeps on disk. No editor or connection needed."""
-    walk = Path(os.environ.get("LOCALAPPDATA", "")) / "com.epicgames.eglv2/fab/detect-cache/library-walk.json"
+    walk = LAUNCHER / "fab/detect-cache/library-walk.json"
     try:
         listings = json.loads(walk.read_text("utf-8"))["listings"]
     except (OSError, ValueError, KeyError):
@@ -227,18 +251,22 @@ def merge_details(item, detail):
     item["detailsAt"] = now()
 
 
-def folder_items(index):
-    """The packs that sit in the user's own asset folders, read afresh each time."""
-    for folder in index["folders"]:
+def downloaded(index):
+    """Assets of the library that the Epic Games Launcher has on this computer, with their folder."""
+    found = {}
+    try:
+        lines = (LAUNCHER / "fab.jsonl").read_text("utf-8").splitlines()
+    except OSError:
+        return found
+    for line in lines:
         try:
-            entries = sorted(Path(folder).iterdir())
-        except OSError:
+            entry = json.loads(line)
+        except ValueError:
             continue
-        unpacked = {entry.name.strip() for entry in entries if entry.is_dir()}
-        for entry in entries:
-            if entry.is_dir() or entry.suffix.lower() in ARCHIVES and entry.stem.strip() not in unpacked:
-                yield {"listingId": f"local:{entry}", "title": entry.stem if entry.is_file() else entry.name,
-                       "listingType": "local", "path": str(entry)}
+        for copy in entry.get("downloads") or []:
+            if entry.get("uid") in index["items"] and copy.get("complete") and Path(copy["path"]).is_dir():
+                found[entry["uid"]] = copy["path"]
+    return found
 
 
 # ---------------------------------------------------------------- the team's lists (written by team.py)
@@ -304,7 +332,10 @@ def search(items, queries, limit):
     def strength(term, field):
         if term in field:
             return 1.0
-        return 0.6 if len(term) > 3 and any(word.startswith(term) for word in field) else 0.0
+        if len(term) > 3 and any(word.startswith(term) for word in field):
+            return 0.6
+        # "longsword" for "sword". Shorter terms end too many other words: "cape" and "landscape".
+        return 0.5 if len(term) > 4 and any(word.endswith(term) for word in field) else 0.0
 
     ranked = []
     for item, fields in documents:
@@ -327,8 +358,6 @@ def search(items, queries, limit):
 
 
 def summary(item):
-    if item.get("path"):
-        return f"- {item['title']}\n    local folder: {item['path']}"
     versions = sorted(item.get("engineVersions") or [], key=version_key)
     span = f"{versions[0]}..{versions[-1]}" if len(versions) > 1 else "".join(versions)
     facts = [item.get("listingType"), item.get("distributionMethod"), span,
@@ -340,6 +369,8 @@ def summary(item):
         lines.append(f"    NOT YOURS: owned by {', '.join(item['ownedBy'])}, who can add it to the project")
     if any(facts):
         lines.append("    " + " | ".join(fact for fact in facts if fact))
+    if item.get("downloaded"):
+        lines.append(f"    already on this computer: {item['downloaded']}")
     if item.get("tags"):
         lines.append("    tags: " + ", ".join(item["tags"][:12]))
     if item.get("fabUrl"):
@@ -363,7 +394,7 @@ def cmd_status(args):
     items = index["items"].values()
     print(f"Index: {len(items)} assets, {sum('tags' in i or 'description' in i for i in items)} with details, "
           f"synced {index['syncedAt'] or 'never'} from {index['source'] or '-'}")
-    print("Asset folders: " + (", ".join(index["folders"]) or "none"))
+    print(f"On this computer: {len(downloaded(index))} of them, downloaded by the Epic Games Launcher")
     print(f"Project here: {project or 'none'}")
     url = server_url(project, args.url)
     try:
@@ -398,12 +429,15 @@ def cmd_search(args):
     index = load_index()
     project = find_project(args.project)
     team = team_items(project.parent, index) if project and not args.mine else []
-    pool = [*index["items"].values(), *folder_items(index), *team]
-    if not pool:
+    here = downloaded(index)
+    pool = [*({**item, "downloaded": here[key]} if key in here else item for key, item in index["items"].items()), *team]
+    if not index["items"] and not team:
         raise FabError("The index is empty. Run `sync` with the editor open, or `sync --offline`.")
     if args.type:
         wanted = set(args.type.split(","))
         pool = [item for item in pool if item.get("listingType") in wanted]
+    if args.downloaded:
+        pool = [item for item in pool if item.get("downloaded")]
     if args.installable:
         pool = [item for item in pool if item.get("installable")]
     if args.queries:
@@ -416,7 +450,7 @@ def cmd_search(args):
     if args.titles:
         for item in found:
             owner = f" [owned by {', '.join(item['ownedBy'])}]" if item.get("ownedBy") else ""
-            print(f"{item['listingId'][:8] if not item.get('path') else 'local'} {item['title']}{owner}")
+            print(f"{item['listingId'][:8]} {item['title']}{owner}{' [on this computer]' if item.get('downloaded') else ''}")
     else:
         print("\n".join(summary(item) for item in found))
     print(f"{len(found)} shown of {total} matches, {len(pool)} assets searched.")
@@ -452,6 +486,58 @@ def cmd_learn(args):
         merge_details(item, detail)
         print(f"Learned: {item['title']}")
     save_index(index)
+
+
+def fetch_image(url):
+    """An image from Fab's own image server, kept on disk. Returns its path, or None."""
+    name = HOME / "images" / hashlib.sha256(url.encode()).hexdigest()[:20]
+    for suffix in IMAGE_TYPES.values():
+        if name.with_suffix(suffix).exists():
+            return name.with_suffix(suffix)
+    if not url.startswith(IMAGE_SERVER):
+        return None
+    try:
+        # The server turns away Python's default name.
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "FabSeeker"}), timeout=30) as response:
+            suffix = IMAGE_TYPES.get(response.headers.get_content_type())
+            data = response.read(MAX_IMAGE + 1)
+            if not suffix or len(data) > MAX_IMAGE or not response.url.startswith(IMAGE_SERVER):
+                return None
+    except OSError:
+        return None
+    name.parent.mkdir(parents=True, exist_ok=True)
+    name.with_suffix(suffix).write_bytes(data)
+    return name.with_suffix(suffix)
+
+
+def cmd_preview(args):
+    """Puts the assets' pictures on disk for Claude to look at, and on one page for the user."""
+    index, cards, missing = load_index(), [], []
+    for listing_id in args.ids:
+        item = get_item(index, listing_id)
+        paths = [path for url in (item.get("images") or [])[:args.images] if (path := fetch_image(url))]
+        if not paths:
+            missing.append(item)
+            continue
+        print(f"{item['title']}{' (18+, blurred)' if item.get('isMature') else ''}")
+        print("\n".join(f"    {path}" for path in paths))
+        pictures = "".join(
+            f'<img alt="" src="data:{next(t for t, x in IMAGE_TYPES.items() if x == path.suffix)};base64,'
+            f'{base64.b64encode(path.read_bytes()).decode()}">' for path in paths)
+        versions = sorted(item.get("engineVersions") or [], key=version_key)
+        facts = [item.get("seller"), f"Unreal {versions[0][3:]} – {versions[-1][3:]}" if versions else None,
+                 f"{item['rating']:.1f} ★ ({item.get('ratingCount', 0)})" if item.get("rating") else None]
+        url = item.get("fabUrl") or f"https://www.fab.com/listings/{item['listingId']}"
+        cards.append(f'<article>{pictures}<h2><a href="{html.escape(url)}">{html.escape(item["title"])}</a></h2>'
+                     f'<p>{html.escape(" · ".join(fact for fact in facts if fact))}</p></article>')
+    if missing:
+        print("No picture known yet. Read these pages with read-page.js, then `learn`:")
+        for item in missing:
+            print(f"    https://www.fab.com/listings/{item['listingId']}  {item['title']}")
+    if cards:
+        sheet = HOME / "preview.html"
+        sheet.write_text(SHEET.replace("CARDS", "\n".join(cards)), "utf-8")
+        print(f"Page for the user: {sheet}")
 
 
 def cmd_signin(args):
@@ -501,39 +587,96 @@ def cmd_install(args):
         option = next((o for o in options if o["assetFormat"] == args.format), None)
         if not option:
             raise FabError("Formats offered: " + ", ".join(o["assetFormat"] for o in options))
+    check_space(target, args.low_disk)
     before = content_state(target)
     arguments = {"listingId": item["listingId"], "title": item["title"], **option}
     if args.file_id:
         arguments["fileId"] = args.file_id
     reply = editor.fab("InstallFabListing", **arguments)
     print(json.dumps(reply, ensure_ascii=False, indent=1))
-    if reply.get("status") == "handed-to-editor" and args.wait:
-        wait_for_files(target, before, args.wait)
+    if reply.get("status") == "handed-to-editor":
+        folder = wait_for_files(target, before, args.wait, item["listingId"]) if args.wait else None
+        write_card(target, item["listingId"], folder, args.why)
 
 
-def wait_for_files(project, before, seconds):
-    """Waits until new files have appeared and stopped changing for 15 seconds."""
-    deadline, last, quiet_since = time.time() + seconds, before, None
-    while time.time() < deadline:
-        time.sleep(3)
+def editor_settings(project):
+    """The project's per-user editor settings, where Fab's plugin keeps its own."""
+    path = project.parent / "Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini"
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return ""
+    return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")
+
+
+def check_space(project, accept_low):
+    """Fab gives no download size, so this can only refuse to start on a disk that is nearly full."""
+    cache = re.search(r'CacheDirectoryPath=\(Path="([^"]+)"', editor_settings(project))
+    places = {"the project": project.parent, "Fab's download cache": Path(cache.group(1) if cache else tempfile.gettempdir())}
+    for name, place in places.items():
+        while not place.exists() and place != place.parent:
+            place = place.parent
+        free = shutil.disk_usage(place).free / 1024 ** 3
+        print(f"Free space for {name} ({place.anchor}): {free:.0f} GB")
+        if free < LOW_SPACE_GB and not accept_low:
+            raise FabError(f"Less than {LOW_SPACE_GB:g} GB free for {name}. Packs can be larger than that. Nothing was "
+                           "installed; free some space, or pass --low-disk to go on.")
+
+
+def recorded_folder(project, listing_id):
+    """Where Fab's plugin noted that it put a listing, as Content/X. It notes it once the import is done."""
+    found = re.search(r'"/Game/([^"]+)"\s*,\s*"' + re.escape(listing_id) + '"', editor_settings(project))
+    return f"Content/{found.group(1)}" if found else None
+
+
+def wait_for_files(project, before, seconds, listing_id):
+    """Waits for the import to end, reports what arrived, and returns the asset's folder when it is certain."""
+    deadline, last, quiet_since, pause = time.time() + seconds, before, None, 3
+    known = recorded_folder(project, listing_id)
+    done = False
+    while time.time() < deadline and not done:
+        time.sleep(pause)
+        started = time.time()
         state = content_state(project)
+        pause = max(3, 5 * (time.time() - started))   # a large project takes long to read: do so less often
         if state != last:
             last, quiet_since = state, time.time()
-        elif quiet_since and time.time() - quiet_since >= 15:
-            break
+        elif quiet_since:
+            recorded = recorded_folder(project, listing_id)
+            done = time.time() - quiet_since >= (3 if recorded and recorded != known else QUIET_SECONDS)
     new = [path for path in last if before.get(path) != last[path]]
     if not new:
         print(f"No new file after {seconds} s. The download may still be running: look at the editor.")
-        return
+        return None
     folders = {}
     for path in new:
         folder = "/".join(path.relative_to(project.parent).parts[:2])
         count, size = folders.get(folder, (0, 0))
         folders[folder] = (count + 1, size + last[path])
-    settled = quiet_since and time.time() - quiet_since >= 15
-    print("New files, and nothing written for 15 s:" if settled else "Still arriving when the wait ended:")
+    print("Arrived:" if done else "Still arriving when the wait ended:")
     for folder, (count, size) in sorted(folders.items()):
         print(f"  {folder}: {count} files, {size / 1048576:.1f} MB")
+    if not done:
+        return None
+    folder = recorded_folder(project, listing_id) or (next(iter(folders)) if len(folders) == 1 else None)
+    return folder if folder and (project.parent / folder).is_dir() else None
+
+
+def write_card(project, listing_id, folder, why):
+    """In a project with FabTeam, notes the new asset there. team.py does it, as if called by hand."""
+    if not (project.parent / TEAM).is_dir():
+        return
+    command = ["use", listing_id, "--folder", folder or "Content/<its folder>", "--project", str(project)]
+    if why:
+        command += ["--why", why]
+    if folder:
+        done = subprocess.run([sys.executable, str(Path(__file__).with_name("team.py")), *command],
+                              capture_output=True, encoding="utf-8")
+        print((done.stdout + done.stderr).strip())
+        if done.returncode == 0:
+            return
+    print("No team card was written. Once the asset is in place, run: team.py "
+          + " ".join(f'"{part}"' if " " in part else part for part in command))
 
 
 def cmd_setup(args):
@@ -584,25 +727,6 @@ def cmd_setup(args):
     print("Restart the editor and Claude Code to use it." if args.apply else "Nothing written. Add --apply to do it.")
 
 
-def cmd_folders(args):
-    index = load_index()
-    if args.action != "list":
-        if not args.path:
-            raise FabError("Give the folder's path.")
-        path = str(Path(args.path).resolve())
-        if args.action == "add":
-            if not Path(path).is_dir():
-                raise FabError(f"Not a folder: {path}")
-            if path not in index["folders"]:
-                index["folders"].append(path)
-        elif path in index["folders"]:
-            index["folders"].remove(path)
-        save_index(index)
-    for folder in index["folders"]:
-        print(folder)
-    print(f"{sum(1 for _ in folder_items(index))} packs in {len(index['folders'])} folders.")
-
-
 def main():
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
@@ -626,6 +750,7 @@ def main():
     sub.add_argument("queries", nargs="*")
     sub.add_argument("--type", help="listing types, comma-separated: 3d-model,material,animation,vfx,audio,ui,...")
     sub.add_argument("--installable", action="store_true", help="only what the editor said it can install")
+    sub.add_argument("--downloaded", action="store_true", help="only what is already on this computer")
     sub.add_argument("--mine", action="store_true", help="leave out what only teammates own")
     sub.add_argument("--limit", type=int, default=15)
     sub.add_argument("--titles", action="store_true", help="one short line each")
@@ -635,18 +760,21 @@ def main():
     sub.add_argument("--refresh", action="store_true")
     sub = command("learn", cmd_learn, "keep details read from a Fab page (JSON lines on stdin or in a file)")
     sub.add_argument("file", nargs="?")
+    sub = command("preview", cmd_preview, "pictures of assets, to compare them by eye")
+    sub.add_argument("ids", nargs="+")
+    sub.add_argument("--images", type=int, default=1, metavar="N", help="pictures for each asset, up to 4 (default 1)")
     command("signin", cmd_signin, "open Epic's sign-in page in the browser")
     sub = command("install", cmd_install, "download an owned asset into the open project")
     sub.add_argument("id")
     sub.add_argument("--format", help="one of the asset's formats (default: the first offered)")
     sub.add_argument("--file-id", help="a fileId from a choose-file answer")
-    sub.add_argument("--wait", type=int, default=0, metavar="S", help="watch the project up to S seconds")
+    sub.add_argument("--why", help="what it is for, kept on the team's card")
+    sub.add_argument("--wait", type=int, default=1800, metavar="S",
+                     help="watch the project up to S seconds (default 1800; 0 returns at once)")
+    sub.add_argument("--low-disk", action="store_true", help="install even when the disk is nearly full")
     sub.add_argument("--any-project", action="store_true", help="install even if another project is open")
     sub = command("setup", cmd_setup, "prepare a project (shows the changes; --apply writes them)")
     sub.add_argument("--apply", action="store_true")
-    sub = command("folders", cmd_folders, "also search folders of packs on disk")
-    sub.add_argument("action", choices=("list", "add", "remove"))
-    sub.add_argument("path", nargs="?")
 
     args = parser.parse_args()
     try:

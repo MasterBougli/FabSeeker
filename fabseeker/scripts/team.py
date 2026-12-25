@@ -103,7 +103,7 @@ def kind_of(asset):
 
 def licence_of(asset):
     """The licences held, when Fab's library said so. What a page offers today is not what was bought."""
-    held = [licence.get("name", "") for licence in asset.get("licenses") or []]
+    held = [licence if isinstance(licence, str) else licence.get("name", "") for licence in asset.get("licenses") or []]
     clear = bool(held) and all(any(word in name.lower() for word in SHAREABLE) and "reference" not in name.lower()
                                for name in held)
     if not held and asset.get("licenseSlugs"):

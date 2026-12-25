@@ -2,14 +2,15 @@
 
 Un plugin Claude Code qui cherche dans **ta** bibliothèque Fab et installe les assets dans ton projet Unreal Engine 5.8.
 
-Tu demandes « il me faut un village médiéval pour ce niveau » ; Claude cherche dans tout ce que tu possèdes, compare les meilleurs candidats, puis télécharge celui que tu choisis dans le projet ouvert.
+Tu demandes « il me faut un village médiéval pour ce niveau » ; Claude cherche dans tout ce que tu possèdes, compare les meilleurs candidats, images à l'appui, puis télécharge celui que tu choisis dans le projet ouvert.
 
 ## Comment ça marche
 
 - **Index local** : la liste de toute ta bibliothèque est gardée dans `~/.fabseeker/index.json`. La recherche fonctionne sans ouvrir Unreal.
 - **Outils officiels d'Epic** : la lecture de la bibliothèque et l'installation passent par les outils Fab fournis avec Unreal 5.8, dans l'éditeur ouvert. C'est l'éditeur qui garde ta connexion ; FabSeeker ne voit ni mot de passe ni jeton.
 - **Pages Fab** : quand il manque des infos sur un asset, Claude lit sa page publique dans son navigateur et les garde dans l'index. Seulement pour les candidats qu'il compare : Fab bloque l'aspiration en masse.
-- **Tes dossiers** : les packs déjà sur ton disque peuvent être ajoutés à la recherche.
+- **Aperçus** : Claude regarde les images des candidats pour juger leur style, et te montre une planche pour choisir.
+- **Seulement ta bibliothèque Fab** : la recherche ne lit aucun autre dossier de ton disque. Elle signale les assets que l'Epic Games Launcher a déjà téléchargés sur ce PC.
 
 ## Installation
 
@@ -37,7 +38,10 @@ Demande simplement à Claude, ou lance toi-même `python fabseeker/scripts/fab.p
 2. Ouvre le projet dans Unreal, puis `signin` pour te connecter à Fab. Une seule fois par machine.
 3. `sync` lit toute la bibliothèque.
 4. `sync --details 200` ajoute descriptions et tags, 200 assets à la fois. La recherche devient bien meilleure, car beaucoup de titres ne disent pas ce que contient le pack.
-5. `folders add <dossier>` ajoute un dossier de packs.
+
+`preview <id> <id>` télécharge les images et écrit la planche dans `~/.fabseeker/preview.html`.
+
+`install <id>` affiche l'espace libre et refuse sous 20 Go (`--low-disk` pour passer outre), car Fab n'indique pas la taille des packs. Il attend ensuite la fin de l'import et dit où l'asset est arrivé.
 
 `status` dit où tu en es.
 
@@ -46,7 +50,7 @@ Demande simplement à Claude, ou lance toi-même `python fabseeker/scripts/fab.p
 Un dossier `FabTeam/`, rangé dans le dépôt Git du projet, dit qui possède quoi et ce que le projet utilise. Chaque membre installe FabSeeker, puis demande à Claude ou lance `python fabseeker/scripts/team.py <commande> --project <projet>` :
 
 - `share --name Kevin` écrit la liste de ce que tu possèdes. Les autres voient donc tes achats : c'est à chacun de choisir. À refaire après un `sync`.
-- `use <id> --folder Content/Village --why "rue principale"` écrit la fiche d'un asset utilisé.
+- La fiche d'un asset s'écrit toute seule après `fab.py install`. `use <id> --folder Content/Village --why "rue principale"` la corrige, ou l'écrit pour un asset arrivé autrement.
 - `check` dit ce qui manque : fichiers absents chez toi, assets oubliés dans Git, licences à vérifier.
 - `unuse <id>` et `unshare` retirent une fiche ou ta liste.
 

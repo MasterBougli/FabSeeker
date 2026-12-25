@@ -7,6 +7,8 @@ description: Finds and installs assets from the user's own Fab / Unreal Marketpl
 
 The user owns far more assets than they remember. Look in their library before you build a placeholder, and before you suggest buying anything.
 
+Use only what is in their Fab library, already downloaded or not. Do not search their disks for other packs, and do not bring in files whose origin is not Fab.
+
 All commands go through one script, run from the Unreal project's folder:
 
 ```
@@ -16,25 +18,26 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/fab.py" <command>
 | Command | What it does | Needs the editor |
 |---|---|---|
 | `status` | state of the index, the editor and the Fab sign-in | no |
-| `search "a" "b" ...` | search the index. `--type`, `--installable`, `--limit`, `--titles` | no |
+| `search "a" "b" ...` | search the index. `--type`, `--installable`, `--downloaded`, `--limit`, `--titles` | no |
 | `show <id>` | description, tags, engine versions; read live the first time | first time |
 | `learn [file]` | keep what you read on a Fab page | no |
-| `install <id> --wait 600` | download into the open project | yes |
+| `preview <id> <id> ...` | pictures: files for you to look at, one page for the user. `--images 3` for more of each | no |
+| `install <id> --why "..."` | download into the open project, wait for it, write the team's card | yes |
 | `sync` | read the whole library again | yes |
 | `sync --details 200` | add tags and descriptions to 200 more assets | yes |
 | `sync --offline` | titles only, from the Epic Games Launcher's files | no |
 | `signin` | open Epic's sign-in page in the user's browser | yes |
 | `setup` | show what a project needs for this to work; `--apply` writes it | no |
-| `folders add <path>` | also search a folder of packs on disk | no |
 
 ## Find
 
 1. **Search in English, with several queries at once.** Titles are English and the match is on words, not meaning. Turn the need into 3 to 6 short queries with synonyms and neighbouring themes: for "un village de pêcheurs", `search "fishing village" "harbor dock" "wooden pier" "boat" "medieval village"`.
 2. If that is thin, widen it: `search "forest" "tree" "foliage" --titles --limit 100` gives one short line per asset. Judge the titles yourself.
 3. Run `show` on the two or three best candidates before you recommend one. A title does not say what a pack contains; describe only what the description and tags name. When details are missing and no editor is open, read them from the asset's Fab page, as below.
-4. Check fit: art style against what the project already has (do not mix a low-poly pack into a realistic scene without saying so), and engine version. An asset pack made for an older engine normally works. A code plugin needs a build for this engine.
+4. Look at the candidates: run `preview` on the three to five that remain, then open the image files with Read. Judge the style (low-poly, stylised, realistic), the period and the mood. Pictures are the seller's advertising: they show the look, not everything the pack contains. If it says no picture is known, read those pages first, as below. When the user is to choose, show them the page that `preview` writes.
+5. Check fit: art style against what the project already has (do not mix a low-poly pack into a realistic scene without saying so), and engine version. An asset pack made for an older engine normally works. A code plugin needs a build for this engine.
 
-Recommend one, say why in a sentence, and name the alternatives with their `fabUrl` copied exactly.
+Recommend one, say why in a sentence, and name the alternatives with their `fabUrl` copied exactly. Between equals, prefer one that is already on this computer.
 
 ## Read a Fab page
 
@@ -55,13 +58,13 @@ With no browser and no editor, say you judged by title alone.
 Install when the user asked for that asset or told you to pick. Otherwise propose it and wait: packs are often several GB and add files to the project.
 
 - `install` refuses when the editor has another project open. Do not work around it with `--any-project` unless the user says to.
-- The editor downloads in the background. `--wait` watches the project's files and reports the folders that arrived. Run it in the background for a large pack. Until it lists new files that have settled, say the download is running, not that the asset is ready.
+- **Run it as a background command**: it waits for the import to end, up to 30 minutes (`--wait S` changes that), then lists what arrived. Until it prints `Arrived:`, say the download is running, not that the asset is ready.
+- It prints the free disk space and refuses under 20 GB. Fab does not give a pack's size, so tell the user what is free. Add `--low-disk` only when they say to go on.
+- In a project with `FabTeam/`, it writes the asset's card itself; `--why` goes on it. If it prints `No team card was written`, run the command it gives once the asset is in place, with the real folder.
 - `choose-file`: show the file names, ask which, then run again with `--file-id`.
 - `kind: plugin`: the editor asks to restart; the plugin does nothing before that.
 - A refusal that names an EULA: only the user can accept it, in the editor's Fab window.
 - `complete_project` packs cannot be added to a project. The user creates a project from them in the Epic Games Launcher and migrates what they need.
-- `local folder` results are files on disk, not Fab downloads. Look inside, tell the user what is there, and copy or import only what the task needs.
-
 - `NOT YOURS: owned by ...`: a teammate owns it and has to install it. Tell the user who to ask; do not suggest buying it again before that.
 
 After it settles, list the new folder under `Content/` and use the real asset paths. If Unreal's own MCP tools (`unreal-mcp`) are connected, use them to place the assets.
@@ -83,7 +86,7 @@ python "${CLAUDE_PLUGIN_ROOT}/scripts/team.py" <command>
 | `unshare` | delete the user's list |
 
 - Run `check` when the user joins or pulls a project, when an asset is missing, or when they ask what is left to do.
-- In a project that has `FabTeam/`, run `use` after each asset you install, with the folder it really went to and the reason it was chosen.
+- `install` writes the card. Run `use` for an asset that came another way, or to correct a card.
 - `share` shows the others everything the user owns on Fab. Run it only when the user agreed, and say that before asking.
 - These commands only write files. The user decides when to commit and push. Before the first push of asset files, ask whether the repository is private: Fab assets must not go to a public one.
 - An asset pack may be shared by its one owner with the people working on the project. A code plugin is licensed per user: each member needs their own, or a paid seat (`use <id> --covers "Marie,Paul"`).
