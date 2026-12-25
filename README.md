@@ -21,7 +21,7 @@ claude plugin marketplace add MasterBougli/FabSeeker
 claude plugin install fabseeker@fabseeker
 ```
 
-Le dépôt est privé : il faut y être invité sur GitHub, et que Git soit connecté à ce compte sur le PC (`gh auth login`, par exemple).
+Le dépôt est public : pas besoin de compte GitHub ni d'invitation.
 
 Pour recevoir une nouvelle version :
 
