@@ -61,6 +61,8 @@ Rien n'est envoyé tout seul : c'est toi qui fais le commit et le push.
 ## Limites
 
 - L'éditeur doit être ouvert, sur le bon projet, pour installer. FabSeeker refuse si c'est un autre projet.
+- Quelques assets ne sont connus que de l'Epic Games Launcher : la recherche les trouve et le signale, mais il faut les ajouter au projet depuis le Launcher.
+- Un asset retiré de la vente reste à toi, mais Fab n'a plus de description pour lui.
 - Les projets complets (« complete project ») ne s'ajoutent pas à un projet existant : c'est une limite d'Epic.
 - Les outils Fab d'Unreal sont expérimentaux et peuvent changer avec une mise à jour.
 

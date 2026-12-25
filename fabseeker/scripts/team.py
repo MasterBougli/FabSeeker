@@ -138,7 +138,7 @@ def cmd_use(args):
     root, index = need_project(args), fab.load_index()
     pool = {"items": {**{item["listingId"]: item for item in fab.team_items(root, index)}, **index["items"]}}
     asset = fab.get_item(pool, args.id)
-    me = index.get("member")
+    me = index.get("member") or "".join(git(root, "config", "user.name") or []).strip()   # as `share` would
     path = root / fab.TEAM / "assets" / f"{slug(asset['title'])}-{asset['listingId'][:8]}.json"
     old = (fab.read_json(path) or {}) if path.exists() else {}
     owner = args.owner or old.get("owner") or (asset.get("ownedBy") or [me])[0]

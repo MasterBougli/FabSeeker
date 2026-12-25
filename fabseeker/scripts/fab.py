@@ -197,8 +197,14 @@ def sync_from_editor(index, editor):
         time.sleep(PAUSE)
     if not seen:
         raise FabError("Fab returned an empty library; the index was left as it was.")
-    index["items"] = seen
+    before, index["items"] = index["items"], dict(seen)
     index["syncedAt"], index["source"] = now(), "editor"
+    try:
+        sync_from_launcher(index)
+    except FabError:
+        return   # no Launcher here
+    for key in index["items"].keys() - seen.keys():   # the editor leaves out some that the Launcher does list
+        index["items"][key] = {**before.get(key, {}), **index["items"][key], "launcherOnly": True}
 
 
 def sync_from_launcher(index):
@@ -221,7 +227,7 @@ def sync_from_launcher(index):
 def add_details(index, editor, limit):
     """Tags and descriptions, one request per asset: slow, polite, and resumed where it stopped."""
     todo = [item for item in index["items"].values() if "detailsAt" not in item][:limit]
-    failures = done = 0
+    failures = done = withdrawn = 0
     for number, item in enumerate(todo, 1):
         try:
             merge_details(item, editor.fab("GetFabListingDetails", listingId=item["listingId"]))
@@ -229,6 +235,7 @@ def add_details(index, editor, limit):
         except FabError as error:
             if "no such listing" in str(error).lower():
                 item["detailsAt"] = now()   # no longer public: asking again would not help
+                withdrawn += 1
                 continue
             failures += 1
             if failures == 3:
@@ -239,7 +246,16 @@ def add_details(index, editor, limit):
             print(f"  {number}/{len(todo)}", file=sys.stderr)
         time.sleep(PAUSE)
     left = sum("detailsAt" not in item for item in index["items"].values())
-    print(f"Details added to {done} assets; {left} still without.")
+    print(f"Details added to {done} assets; {left} still to read.")
+    if withdrawn:
+        print(f"{withdrawn} others are no longer on Fab's site, so there is no description to read. They stay yours.")
+
+
+def readable(description):
+    """The text of a description, which the editor gives as HTML."""
+    text = html.unescape(re.sub(r"</?[A-Za-z][^<>]*>", " ", re.sub(r"(?i)<br\s*/?>|</(?:p|li|h\d|div)>", "\n", description)))
+    lines = (" ".join(line.split()) for line in text.replace("\ufffd", " ").splitlines())
+    return "\n".join(line for line in lines if line)
 
 
 def merge_details(item, detail):
@@ -247,7 +263,7 @@ def merge_details(item, detail):
         if key == "engineVersions" and "installOptions" in item:
             continue   # the editor listed every version; a page only gives the ends of each range
         if detail.get(key):
-            item[key] = detail[key]
+            item[key] = readable(detail[key]) if key == "description" else detail[key]
     item["detailsAt"] = now()
 
 
@@ -369,6 +385,8 @@ def summary(item):
         lines.append(f"    NOT YOURS: owned by {', '.join(item['ownedBy'])}, who can add it to the project")
     if any(facts):
         lines.append("    " + " | ".join(fact for fact in facts if fact))
+    if item.get("launcherOnly"):
+        lines.append("    ONLY IN THE LAUNCHER: Unreal's Fab tools do not list it; the user adds it from the Epic Games Launcher")
     if item.get("downloaded"):
         lines.append(f"    already on this computer: {item['downloaded']}")
     if item.get("tags"):
@@ -575,7 +593,8 @@ def cmd_install(args):
         page = editor.fab("SearchFabMyLibrary", keywords=item["title"], count=24)
         live = next((r for r in page["results"] if r["listingId"] == item["listingId"]), None)
         if not live:
-            raise FabError("Fab's library search did not return this asset. Run `sync` and try again.")
+            raise FabError("Unreal's Fab tools do not list this asset. If the Epic Games Launcher does, the user can add "
+                           "it to the project from there.")
         live.pop("thumbnailUrl", None)
         item.update(live)
         save_index(index)
@@ -729,7 +748,7 @@ def cmd_setup(args):
 
 def main():
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8")
+        stream.reconfigure(encoding="utf-8", line_buffering=True)   # seen at once when run in the background
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--project", default=".", help="the .uproject or its folder (default: here)")
     common.add_argument("--url", help="the editor's MCP address (default: from the project's .mcp.json)")

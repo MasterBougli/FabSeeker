@@ -65,6 +65,7 @@ Install when the user asked for that asset or told you to pick. Otherwise propos
 - `kind: plugin`: the editor asks to restart; the plugin does nothing before that.
 - A refusal that names an EULA: only the user can accept it, in the editor's Fab window.
 - `complete_project` packs cannot be added to a project. The user creates a project from them in the Epic Games Launcher and migrates what they need.
+- `ONLY IN THE LAUNCHER`: the user owns it, but these tools cannot install it. They add it to the project from the Epic Games Launcher.
 - `NOT YOURS: owned by ...`: a teammate owns it and has to install it. Tell the user who to ask; do not suggest buying it again before that.
 
 After it settles, list the new folder under `Content/` and use the real asset paths. If Unreal's own MCP tools (`unreal-mcp`) are connected, use them to place the assets.

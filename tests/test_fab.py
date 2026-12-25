@@ -67,7 +67,9 @@ class FakeUnreal(http.server.BaseHTTPRequestHandler):
             if start + 24 < len(LIBRARY):
                 value["nextCursor"] = str(start + 24)
         elif name == "GetFabListingDetails":
-            value = {"tags": ["stylized"], "description": "Has a windmill."}
+            if arguments["listingId"] == "00000003-aaaa":
+                return {"isError": True, "content": [{"type": "text", "text": "Fab has no such listing. Fab says: Not found."}]}
+            value = {"tags": ["stylized"], "description": "<p>Has a <strong>windmill</strong>.</p><p>Mills &amp; barns</p>"}
         else:
             FakeUnreal.installs.append(arguments)
             if FakeUnreal.on_install:
@@ -122,9 +124,9 @@ class FabTest(unittest.TestCase):
 
     def test_details_are_searchable_and_survive_a_sync(self):
         self.fab("sync", "--url", self.url)
-        self.assertIn("30 assets; 0 still", self.fab("sync", "--details", "50", "--url", self.url))
+        self.assertIn("29 assets; 0 still", self.fab("sync", "--details", "50", "--url", self.url))
         self.fab("sync", "--url", self.url)
-        self.assertIn("30 matches", self.fab("search", "windmill"))
+        self.assertIn("29 matches", self.fab("search", "windmill"))
 
     def test_install_refuses_when_the_open_project_is_not_this_one(self):
         self.fab("sync", "--url", self.url)
@@ -165,6 +167,28 @@ class FabTest(unittest.TestCase):
         self.assertIn("only owned", self.fab("learn", str(page), ok=False))
         page.write_text("No listing data on this page", "utf-8")
         self.assertIn("Not the JSON", self.fab("learn", str(page), ok=False))
+
+    def test_descriptions_are_text_and_withdrawn_assets_are_told(self):
+        self.fab("sync", "--url", self.url)
+        out = self.fab("sync", "--details", "30", "--url", self.url)
+        self.assertIn("Details added to 29 assets; 0 still to read", out)
+        self.assertIn("1 others are no longer on Fab's site", out)
+        shown = json.loads(self.fab("show", "00000000", "--url", self.url))
+        self.assertEqual(shown["description"], "Has a windmill .\nMills & barns")
+        self.assertIn("0 shown", self.fab("search", "strong"))
+
+    def test_what_only_the_launcher_lists_is_kept(self):
+        walk = self.root / "com.epicgames.eglv2/fab/detect-cache/library-walk.json"
+        walk.parent.mkdir(parents=True)
+        walk.write_text(json.dumps({"listings": [{"uid": "00000000-aaaa", "title": "Medieval Village"},
+                                                 {"uid": "bazaar-aaaa", "title": "Bazaar"}]}), "utf-8")
+        for _ in range(2):   # kept by each sync, not only the first
+            self.assertIn("31 assets", self.fab("sync", "--url", self.url))
+        self.assertIn("ONLY IN THE LAUNCHER", self.fab("search", "bazaar"))
+        self.assertNotIn("ONLY IN", self.fab("search", "village"))
+        self.project()
+        self.assertIn("Epic Games Launcher", self.fab("install", "bazaar-aaaa", "--project", str(self.root / "Game"), "--url",
+                                                      self.url, "--any-project", ok=False))
 
     def test_a_word_is_found_inside_a_longer_one(self):
         self.fab("sync", "--url", self.url)
@@ -218,6 +242,17 @@ class FabTest(unittest.TestCase):
         self.assertIn("Content/Village: 1 files", out)
         card = json.loads(next((self.root / "Game/FabTeam/assets").glob("*.json")).read_text("utf-8"))
         self.assertEqual((card["folder"], card["owner"], card["why"]), ("Content/Village", "Kevin", "Main street"))
+
+    def test_the_card_takes_the_git_name_when_nothing_was_shared(self):
+        self.fab("sync", "--url", self.url)
+        self.project()
+        (self.root / "Game/FabTeam").mkdir()
+        (self.root / "gitconfig").write_text("[user]\n\tname = Marie\n", "utf-8")
+        self.environment = {"GIT_CONFIG_GLOBAL": str(self.root / "gitconfig")}
+        FakeUnreal.on_install = lambda: self.arrive(record=True)
+        self.install("--wait", "40")
+        card = json.loads(next((self.root / "Game/FabTeam/assets").glob("*.json")).read_text("utf-8"))
+        self.assertEqual(card["owner"], "Marie")
 
     def test_install_without_a_team_or_without_waiting(self):
         self.fab("sync", "--url", self.url)
